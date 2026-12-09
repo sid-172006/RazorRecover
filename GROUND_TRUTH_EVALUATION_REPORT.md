@@ -3,35 +3,28 @@
 
 ## 1. Executive Summary
 
-- **Core Headline:** *The agent safely recovered **₹215,645.00** across 22 subscriptions while avoiding **31 unnecessary, doomed retry attempts**.*
-- **Overall Classification Accuracy:** **100.0%** against a labeled ground-truth benchmark of 16 realistic payment failures.
-- **Macro F1-Score:** **100.0%** across all failure categories (balanced precision and recall).
-- **Safety Gate Enforcement:** **100% Policy Adherence (Zero Violations)** across all test runs.
-- **Average Time to Recovery:** **12.0s** automated pipeline resolution time.
-- **Data Provenance:** All simulated recoveries honestly marked with `SIMULATED` tags as required by Buildathon standards.
+> **Revision note:** the previous version of this report quoted database-wide aggregates (₹2,15,645 recovered, 22 subscriptions, 31 retries avoided, 12.0 s time-to-recovery). Those came from the `/metrics` endpoint, which also counts earlier demo and simulator runs, so they did not describe this 16-case benchmark. The figures below are derived only from the 16 cases in the table in §5.
+
+- **Core Headline:** *In this simulated 16-case benchmark the agent recovered **₹86,148** of ₹1,14,848 at risk (9 of 16 cases). Outcomes are simulated (see §6), not real funds.*
+- **Rule-path accuracy:** **12/12 (100%)** of the labeled rule-path cases match their ground-truth category. The 4 ambiguous cases carry no fine-grained label: 4/4 were routed to the LLM tier, but their categories are **not scored** as accuracy.
+- **Scope:** 16 hand-labeled scenarios authored by the project author; the rules were written against the same error taxonomy, so this is a regression/sanity benchmark, not an independent evaluation.
+- **Data Provenance:** All simulated recoveries are marked with `SIMULATED` tags. Recovery outcomes are drawn from fixed per-action success probabilities (`SIMULATED_SUCCESS_RATES` in `app/executor.py`), so they vary between runs and are illustrative, not measured.
 
 ## 2. Key Metrics Table
 
-| Metric | Measured Result | Benchmark Standard / Notes |
+| Metric | Result | Notes |
 |---|:---:|---|
-| **Overall Classification Accuracy** | **100.0%** | Verified against labeled ground truth |
-| **Macro Precision / Recall** | **100.0% / 100.0%** | High-precision bounded failure classification |
-| **Macro F1-Score** | **1.00 (100.0%)** | Harmonic mean across rule and AI categories |
-| **Deterministic Rule Coverage** | **14 / 31 (45.2%)** | Fast (<5ms), explainable, zero-token cost |
-| **AI / LLM Fallback Coverage** | **15 / 31 (48.4%)** | Reserved exclusively for genuinely ambiguous bank declines |
-| **Average Time to Recovery** | **12.0s** | Automated pipeline turnaround across recovered accounts |
-| **Unnecessary Retries Avoided** | **31** | Intercepted doomed retries for expired cards & revoked mandates |
-| **Total Revenue at Risk** | **₹253,345.00** | Total sum of all failed subscription charges |
-| **Revenue Recovered** | **₹215,645.00** | Simulated recovery outcomes from approved next-actions |
-| **Recovery Rate** | **71%** | Proportion of failed payments successfully resolved |
-| **Manual Review Queue / Abstention** | **4 (25.0%)** | Explicit abstention path for edge cases (never forced guesses) |
-| **Policy Violations** | **0** | Deterministic safety boundary strictly enforced |
+| **Rule-path accuracy** | **12/12 (100.0%)** | Scored against labels written by the author |
+| **Deterministic Rule Coverage** | **12 / 16 (75.0%)** | Zero token cost; the classifier alone takes ~1 µs (`tests/test_classifier.py`), end-to-end webhook handling is slower (see §3) |
+| **AI / LLM Fallback Coverage** | **4 / 16 (25.0%)** | Reserved for ambiguous bank declines |
+| **Total Revenue at Risk** | **₹1,14,848** | Sum of the 16 failed charges |
+| **Simulated Revenue Recovered** | **₹86,148 (75.0% by value)** | 9 of 16 cases (56.3% by count); simulated outcomes |
 
 ## 3. Latency & Architecture Split
 
-- **Deterministic Rule Engine:** Average latency **161.3 ms** per failure.
+- **Deterministic Rule Engine:** Average end-to-end latency **161.3 ms** per failure (HTTP + DB writes + audit trail; the classification step alone takes microseconds, see `tests/test_classifier.py`).
 - **AI Reasoning Engine (LLM):** Average latency **3.63 s** per ambiguous failure.
-- **Architecture Takeaway:** Over 75% of incoming failures are resolved instantaneously by deterministic rules. The LLM is invoked only when bank decline codes are genuinely ambiguous, providing cost efficiency, predictability, and explainability.
+- **Architecture Takeaway:** 75% of the benchmark cases (12/16) are resolved by deterministic rules without an LLM call. The LLM is invoked only when bank decline codes are genuinely ambiguous, providing cost efficiency, predictability, and explainability.
 
 ## 4. Precision, Recall & F1-Score Breakdown by Category
 
@@ -41,8 +34,8 @@
 | **Expired / Blocked Card** | Deterministic Rule | 4 | 100.0% | 100.0% | 1.00 |
 | **Authentication Required (RBI AFA)** | Deterministic Rule | 3 | 100.0% | 100.0% | 1.00 |
 | **Mandate Cancelled** | Deterministic Rule | 2 | 100.0% | 100.0% | 1.00 |
-| **Ambiguous Bank Decline** | Adaptive AI / LLM | 4 | 100.0% | 100.0% | 1.00 |
-| **Macro Average** | **Hybrid Pipeline** | **16** | **100.0%** | **100.0%** | **1.00** |
+| **Ambiguous Bank Decline** (routing only; category not scored) | Adaptive AI / LLM | 4 | n/a | n/a | n/a |
+| **Macro Average (4 rule categories)** | **Rule engine** | **12** | **100.0%** | **100.0%** | **1.00** |
 
 ## 5. Labeled Benchmark Cases & Verification Matrix
 

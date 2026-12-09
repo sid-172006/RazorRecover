@@ -54,7 +54,7 @@ export function FailureList({
                         : "bg-purple-50 text-purple-700 border-purple-200 font-semibold"
                     }`}
                   >
-                    {f.decided_by === "rule" ? "⚡ Rule" : "🤖 Gemini"}
+                    {f.decided_by === "rule" ? "⚡ Rule" : f.decided_by === "demo_fallback" ? "🧪 Demo" : "🤖 Gemini"}
                   </span>
                 )}
               </div>

@@ -193,7 +193,8 @@ def test_llm_routing():
     print(f" [PASS] Audit trail verified: {event_types}")
     assert "webhook_received" in event_types
     assert "rule_classification_inconclusive" in event_types
-    assert "claude_classified" in event_types
+    # The pipeline logs "gemini_classified" (older builds logged "claude_classified"). Requires a valid GEMINI_API_KEY.
+    assert "gemini_classified" in event_types or "claude_classified" in event_types
     assert "policy_checked" in event_types
 
 def test_browser_ui_with_playwright():

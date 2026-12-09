@@ -35,29 +35,24 @@ In recurring-subscription businesses (SaaS, OTT, insurance, memberships), **fail
 | **RBI AFA Thresholds (>₹15k)** | Blind retries always fail (requires 2FA) | Identifies AFA requirement ➔ dispatches 1-click re-approval request |
 | **Ambiguous Bank Declines** | Treated as generic failures with random retries | **Google Gemini LLM Triage** analyzes nuanced bank clues |
 | **Customer Experience** | Annoying 3 AM bank SMS alerts & card blocks | Personalized WhatsApp notification with 1-click UPI QuickPay link |
-| **Cost & Latency** | Expensive per-retry gateway penalties & slow dunning | **75% diagnosed in <5ms** (zero token cost) via deterministic rules |
+| **Cost & Latency** | Expensive per-retry gateway penalties & slow dunning | **75% of benchmark cases classified by rules** (classifier ~1 µs, zero token cost) |
 | **Safety & Compliance** | Hardcoded scripts or unconstrained AI agents | **Deterministic Policy Gate:** LLM recommends, policy validates |
 
 ---
 
-## 🚀 Key Measured Results (Ground-Truth Benchmark)
+## 🚀 Benchmark Results (16 labeled scenarios, simulated outcomes)
 
-From our automated [Ground-Truth Benchmark Suite](GROUND_TRUTH_EVALUATION_REPORT.md) (16 realistic failure scenarios based on Razorpay's published error taxonomy):
+From the automated [Ground-Truth Benchmark Suite](GROUND_TRUTH_EVALUATION_REPORT.md): 16 hand-labeled failure scenarios based on Razorpay's published error taxonomy. This is a small, author-labeled regression benchmark, not an independent evaluation, and recovery outcomes are **simulated**.
 
-```
-======================================================================
-  RAZORRECOVER GROUND-TRUTH BENCHMARK SUMMARY
-======================================================================
-Total Cases Evaluated   : 16
-Classification Accuracy : 100.0%
-Macro F1-Score          : 100.0%
-Deterministic Rule Path : 12/16 (75.0%)  [Avg Latency: <5ms]
-Adaptive AI / LLM Path  : 4/16 (25.0%)   [Avg Latency: ~3.6s]
-Safety Gate Violations  : 0 (100% policy enforcement)
-Doomed Retries Blocked  : 31 attempts prevented
-Revenue Recovered       : ₹2,15,645.00 (22 subscriptions restored)
-Average Time to Recovery: 12.0s
-```
+| | Result |
+|---|---|
+| Rule-path accuracy | **12/12** cases match their labels |
+| Routing | 12/16 (75%) handled by deterministic rules, 4/16 (25%) escalated to Gemini |
+| Latency | classifier alone ~1 µs per call (unit-tested); end-to-end webhook→decision ~160 ms (rules), ~3.6 s (Gemini path) |
+| Ambiguous cases | routed to the LLM tier; categories are **not scored** (no fine-grained labels) |
+| Simulated recovery | 9/16 cases, ₹86,148 of ₹1,14,848 at risk (drawn from fixed per-action success probabilities, so it varies between runs) |
+
+Run it yourself: `python scripts/run_ground_truth_batch.py --clean-db` (backend running). Unit tests: `python -m pytest -q tests`.
 
 ---
 
@@ -275,6 +270,7 @@ RazorRecover/
 │   │   ├── ground_truth_dataset.json      # 16 labeled ground-truth benchmark cases
 │   │   ├── run_ground_truth_batch.py      # Automated benchmark runner & metric evaluator
 │   │   └── send_test_webhook.py           # CLI test webhook sender
+│   ├── tests/                             # pytest unit tests (classifier, policy, LLM tier, HMAC)
 │   └── test_e2e_playwright.py             # Playwright E2E browser & API test suite
 │
 └── razorrecover-dashboard/                # Frontend (Next.js 14 + Tailwind CSS)
@@ -287,8 +283,31 @@ RazorRecover/
 
 ---
 
+## 🧪 Tests & Evaluation Notes
+
+```bash
+cd razorrecover
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q tests          # 34 unit tests, no network, no API key needed
+```
+
+- `tests/test_classifier.py` runs the labeled dataset through the rule engine (12 rule cases must match their labels; the 4 ambiguous cases must return `None` and never be force-classified).
+- `tests/test_policy.py` covers the safety gate: unknown actions, the 60% confidence floor, per-subscription retry budgets, notification cooldown and exhausted subscriptions.
+- `tests/test_llm_classifier.py` checks the LLM tier never fabricates a decision: if Gemini is unavailable the failure goes to **manual review**. For offline demos only, set `RAZORRECOVER_DEMO_FALLBACK=1` to get a canned decision that is labelled `demo_fallback` in the audit log and dashboard and is never counted as a Gemini decision.
+- `tests/test_webhook_security.py` covers HMAC-SHA256 signature verification.
+
+**Limitations.** The benchmark is 16 author-labeled scenarios, so it is a regression check rather than an independent evaluation. Ambiguous cases are scored for routing only (no fine-grained labels). Recovery outcomes are simulated from fixed per-action success probabilities (`app/executor.py`), not from real payments, because Razorpay webhooks need a KYC-verified account.
+
+<!-- Add your demo and video links here, e.g.:
+## 🎬 Demo
+- Live demo: <URL>
+- Walkthrough video: <URL>
+-->
+
+---
+
 ## 👥 Authors & Acknowledgments
 
 - Built for the **Razorpay AI Buildathon — Track 03: AI Revenue Recovery**.
 - Designed and engineered with focus on financial safety, regulatory compliance, and explainable AI.
-- Build by Siddhi Arora
+- Built by Siddhi Arora

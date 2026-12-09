@@ -197,7 +197,7 @@ script-generated records now correctly show `SIMULATED`.
 
 1. **Run the backend and dashboard together** — **DONE & VERIFIED**. Full two-pane dashboard running locally, fetching live metrics, and dynamically inspecting decision timelines.
 2. **Phase 3 LLM Integration** — **DONE & VERIFIED**. Integrated Google Gemini (`gemini-3.6-flash`) via direct REST API with native JSON schema formatting (`responseMimeType: application/json`). Ambiguous payment declines automatically route to Gemini, returning structured Pydantic-validated decisions through the policy validator.
-3. **Build a labeled ground-truth dataset** — **DONE & VERIFIED**. Created `scripts/ground_truth_dataset.json` (16 diverse, real-world failure scenarios) and `scripts/run_ground_truth_batch.py`. Executed clean batch benchmark resulting in **100% classification accuracy, 18 retries avoided, ₹97,250 recovered across 8 subscriptions, and 0 policy violations**. Complete documentation generated in `GROUND_TRUTH_EVALUATION_REPORT.md`.
+3. **Build a labeled ground-truth dataset** — **DONE & VERIFIED**. Created `scripts/ground_truth_dataset.json` (16 diverse, real-world failure scenarios) and `scripts/run_ground_truth_batch.py`. Executed the clean batch benchmark: **12/12 rule-path cases match their labels; 4 ambiguous cases routed to the LLM tier (not scored)**; simulated recovery numbers vary per run (see `GROUND_TRUTH_EVALUATION_REPORT.md` for the current, benchmark-scoped figures). Complete documentation generated in `GROUND_TRUTH_EVALUATION_REPORT.md`.
 4. **Record the demo video**, following the checklist in the project spec (failure arrives → classified → policy decision → executed → dashboard updates → metrics).
 5. **Leave real buffer time** before the September 5 deadline.
 

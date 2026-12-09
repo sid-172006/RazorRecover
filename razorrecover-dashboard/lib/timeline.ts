@@ -41,6 +41,13 @@ export function toTimelineEntry(event: AuditEvent): TimelineEntry {
         tone: "caution",
       };
 
+    case "demo_fallback_classified":
+      return {
+        title: "Tier 2: Demo fallback (canned response, not an AI output)",
+        description: `${formatAction(String(d.recommended_action ?? ""))} suggested by a canned offline-demo fallback. ${d.reason ?? ""}`,
+        tone: "caution",
+      };
+
     case "gemini_classified":
     case "claude_classified": {
       const confidence = typeof d.confidence === "number" ? `${Math.round(d.confidence * 100)}%` : "?";

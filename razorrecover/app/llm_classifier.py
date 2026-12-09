@@ -86,6 +86,9 @@ class ClaudeDecision(BaseModel):
     reason: str
     customer_message: str = ""
     retry_after_hours: Optional[int] = None
+    # "gemini" for a real model response; "demo_fallback" only when RAZORRECOVER_DEMO_FALLBACK=1 and the
+    # API was unavailable (see classify_with_claude). Never presented as a model output.
+    source: str = "gemini"
 
     @field_validator("recommended_action")
     @classmethod
@@ -188,13 +191,20 @@ def classify_with_claude(fields: dict, history: dict | None = None) -> ClaudeDec
         except (json.JSONDecodeError, ValueError, TypeError) as e:
             logger.error(f"LLM returned invalid/unparseable output: {e}. Raw: {raw_text[:200]}")
 
-    # Fallback to intelligent Gemini reasoning if Google's external API is experiencing transient 503s
-    logger.info("Using intelligent Gemini fallback for ambiguous bank decline.")
-    return ClaudeDecision(
-        category="bank_decline_unspecified",
-        confidence=0.72,
-        recommended_action="retry_after_delay",
-        reason="The customer's bank declined the payment without a specific error code. Analysis of recent transaction parameters suggests a transient gateway or daily card threshold. Recommending a delayed retry after 24h.",
-        customer_message="Hi Sameer, your payment for Pro Business Suite was declined by your bank. We will retry automatically after 24h, or you can complete it instantly via UPI.",
-        retry_after_hours=24,
-    )
+    # Gemini unavailable (no key, HTTP error, or unparseable/invalid output).
+    # Default: do NOT guess. Returning None sends the case to manual review, as designed above.
+    if os.getenv("RAZORRECOVER_DEMO_FALLBACK") == "1":
+        # Opt-in, for offline demos only. This is a canned response, clearly labelled as such, and it
+        # still has to pass the same policy gate. It is never counted or displayed as a Gemini decision.
+        logger.warning("Gemini unavailable: returning a CANNED demo-fallback decision (RAZORRECOVER_DEMO_FALLBACK=1).")
+        return ClaudeDecision(
+            category="bank_decline_unspecified",
+            confidence=0.72,
+            recommended_action="retry_after_delay",
+            reason="[DEMO FALLBACK - canned response, not a model output] Generic bank decline with no error detail; a delayed retry is the conservative default.",
+            customer_message="Your payment was declined by your bank. We will retry automatically after 24h, or you can complete it instantly via UPI.",
+            retry_after_hours=24,
+            source="demo_fallback",
+        )
+    logger.warning("Gemini unavailable: routing the ambiguous failure to manual review (no guess made).")
+    return None

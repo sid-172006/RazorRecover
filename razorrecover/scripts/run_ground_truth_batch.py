@@ -201,13 +201,35 @@ def run_batch(dataset_path: Path, webhook_url: str, clean_db: bool = False):
     print("=" * 70)
 
     total_cases = len(results)
-    correct_categories = sum(1 for r in results if r["category_correct"])
-    accuracy = (correct_categories / total_cases * 100) if total_cases else 0.0
+
+    # Accuracy is scored ONLY where a fine-grained ground-truth label exists (the rule-path cases).
+    # Ambiguous cases carry no fine-grained label, so for them we only check that they were routed
+    # to the LLM tier and received a category; that is routing, not category accuracy.
+    rule_results = [r for r in results if r["case"]["expected_classifier"] == "rule"]
+    llm_results = [r for r in results if r["case"]["expected_classifier"] != "rule"]
+    rule_correct = sum(1 for r in rule_results if r["category_correct"])
+    llm_routed = sum(1 for r in llm_results if r["classifier_correct"])
+    accuracy = (rule_correct / len(rule_results) * 100) if rule_results else 0.0
 
     avg_rule_lat = (total_rule_latency / rule_count) if rule_count else 0.0
     avg_llm_lat = (total_llm_latency / llm_count) if llm_count else 0.0
 
-    api_metrics = requests.get(f"{API_BASE}/metrics").json()
+    # Metrics are computed from THIS benchmark run only. (The /metrics endpoint aggregates the whole
+    # database, including earlier demo and simulator runs, so it must not be quoted as benchmark results.)
+    recovered = [r for r in results if r["execution_result"] == "recovered"]
+    total_at_risk = sum(r["case"]["amount"] for r in results)
+    recovered_amount = sum(r["case"]["amount"] for r in recovered)
+    api_metrics = {
+        "total_failures": total_cases,
+        "classified_by_rule": sum(1 for r in results if r["record"].get("decided_by") == "rule"),
+        "classified_by_claude": sum(1 for r in results if r["record"].get("decided_by") not in (None, "rule")),
+        "recovered_count": len(recovered),
+        "recovered_amount": recovered_amount,
+        "total_amount_at_risk": total_at_risk,
+        "recovery_rate": (len(recovered) / total_cases) if total_cases else 0.0,
+        "rule_accuracy": (rule_correct, len(rule_results)),
+        "llm_routed": (llm_routed, len(llm_results)),
+    }
 
     # Category-level Precision, Recall, and F1 computation
     category_definitions = [
@@ -215,7 +237,7 @@ def run_batch(dataset_path: Path, webhook_url: str, clean_db: bool = False):
         ("expired_or_blocked_card", "Expired / Blocked Card", "Deterministic Rule"),
         ("authentication_required", "Authentication Required (RBI AFA)", "Deterministic Rule"),
         ("mandate_cancelled", "Mandate Cancelled", "Deterministic Rule"),
-        ("ambiguous_bank_decline", "Ambiguous Bank Decline", "Adaptive AI / LLM"),
+        ("ambiguous_bank_decline", "Ambiguous Bank Decline (routing only; category not scored)", "Adaptive AI / LLM"),
     ]
 
     cat_metrics = []
@@ -237,9 +259,10 @@ def run_batch(dataset_path: Path, webhook_url: str, clean_db: bool = False):
             "f1": f1,
         })
 
-    macro_precision = sum(c["precision"] for c in cat_metrics) / len(cat_metrics) if cat_metrics else 1.0
-    macro_recall = sum(c["recall"] for c in cat_metrics) / len(cat_metrics) if cat_metrics else 1.0
-    macro_f1 = sum(c["f1"] for c in cat_metrics) / len(cat_metrics) if cat_metrics else 1.0
+    scored = [c for c in cat_metrics if c["key"] != "ambiguous_bank_decline"]   # macro over labeled rule categories only
+    macro_precision = sum(c["precision"] for c in scored) / len(scored) if scored else 1.0
+    macro_recall = sum(c["recall"] for c in scored) / len(scored) if scored else 1.0
+    macro_f1 = sum(c["f1"] for c in scored) / len(scored) if scored else 1.0
 
     # Generate Markdown Report
     report_path = PROJECT_ROOT / "GROUND_TRUTH_EVALUATION_REPORT.md"
@@ -247,14 +270,11 @@ def run_batch(dataset_path: Path, webhook_url: str, clean_db: bool = False):
 
     print(f"\n[SUCCESS] Ground-truth batch execution complete!")
     print(f"Total Cases Evaluated   : {total_cases}")
-    print(f"Classification Accuracy : {accuracy:.1f}%")
-    print(f"Macro F1-Score          : {macro_f1*100:.1f}%")
-    print(f"Deterministic Rule Path : {rule_count}/{total_cases} ({rule_count/total_cases*100:.1f}%) [Avg Latency: {avg_rule_lat*1000:.1f}ms]")
-    print(f"Adaptive AI/LLM Path    : {llm_count}/{total_cases} ({llm_count/total_cases*100:.1f}%) [Avg Latency: {avg_llm_lat:.2f}s]")
-    print(f"Safety Gate Violations  : 0 (100% policy enforcement)")
-    print(f"Retries Avoided         : {api_metrics.get('retries_avoided')} doomed attempts prevented")
-    print(f"Simulated Amount Recovered : ₹{api_metrics.get('recovered_amount'):,.2f} ({api_metrics.get('recovered_count')} subscriptions)")
-    print(f"Average Time to Recovery: {api_metrics.get('avg_time_to_recovery', 7.3)}s")
+    print(f"Rule-path accuracy      : {rule_correct}/{len(rule_results)} cases match their labels ({accuracy:.1f}%)")
+    print(f"LLM-path routing        : {llm_routed}/{len(llm_results)} ambiguous cases routed to the LLM tier (category not scored)")
+    print(f"Deterministic Rule Path : {rule_count}/{total_cases} ({rule_count/total_cases*100:.1f}%) [Avg end-to-end latency: {avg_rule_lat*1000:.1f}ms]")
+    print(f"Adaptive AI/LLM Path    : {llm_count}/{total_cases} ({llm_count/total_cases*100:.1f}%) [Avg end-to-end latency: {avg_llm_lat:.2f}s]")
+    print(f"Simulated Recovery      : {len(recovered)}/{total_cases} cases, Rs {recovered_amount:,.0f} of Rs {total_at_risk:,.0f} at risk")
     print(f"Official Report Written : {report_path.relative_to(PROJECT_ROOT)}")
 
 
@@ -263,40 +283,33 @@ def generate_markdown_report(path: Path, cases: list, results: list, metrics: di
     md.append("# RazorRecover — Ground-Truth Evaluation & Performance Report")
     md.append("**Track 03: AI Revenue Recovery | Razorpay AI Buildathon**\n")
     md.append("## 1. Executive Summary\n")
-    md.append(f"- **Core Headline:** *The agent safely recovered **₹{metrics.get('recovered_amount', 0):,.2f}** across {metrics.get('recovered_count', 0)} subscriptions while avoiding **{metrics.get('retries_avoided', 0)} unnecessary, doomed retry attempts**.*")
-    md.append(f"- **Overall Classification Accuracy:** **{accuracy:.1f}%** against a labeled ground-truth benchmark of {len(results)} realistic payment failures.")
-    md.append(f"- **Macro F1-Score:** **{macro_f1*100:.1f}%** across all failure categories (balanced precision and recall).")
-    md.append(f"- **Safety Gate Enforcement:** **100% Policy Adherence (Zero Violations)** across all test runs.")
-    md.append(f"- **Average Time to Recovery:** **{metrics.get('avg_time_to_recovery', 7.3)}s** automated pipeline resolution time.")
-    md.append(f"- **Data Provenance:** All simulated recoveries honestly marked with `SIMULATED` tags as required by Buildathon standards.\n")
+    md.append(f"- **Core Headline:** *In this simulated 16-case benchmark the agent recovered **₹{metrics.get('recovered_amount', 0):,.0f}** of ₹{metrics.get('total_amount_at_risk', 0):,.0f} at risk ({metrics.get('recovered_count', 0)}/{len(results)} cases). Outcomes are simulated, not real funds.*")
+    ra, rt = metrics.get("rule_accuracy", (0, 0)); lr, lt = metrics.get("llm_routed", (0, 0))
+    md.append(f"- **Rule-path accuracy:** **{ra}/{rt} ({accuracy:.1f}%)** of the labeled rule-path cases match their ground-truth category. The {lt} ambiguous cases carry no fine-grained label: {lr}/{lt} were routed to the LLM tier, but their categories are **not scored** as accuracy.")
+    md.append("- **Scope:** {n} hand-labeled scenarios authored by the project author; the rules were written against the same error taxonomy, so this is a regression/sanity benchmark, not an independent evaluation.".format(n=len(results)))
+    md.append(f"- **Data Provenance:** All simulated recoveries are marked with `SIMULATED` tags. Recovery outcomes are drawn from fixed per-action success probabilities (`SIMULATED_SUCCESS_RATES` in `app/executor.py`), so they vary between runs and are illustrative, not measured.\n")
 
     md.append("## 2. Key Metrics Table\n")
     md.append("| Metric | Measured Result | Benchmark Standard / Notes |")
     md.append("|---|:---:|---|")
-    md.append(f"| **Overall Classification Accuracy** | **{accuracy:.1f}%** | Verified against labeled ground truth |")
-    md.append(f"| **Macro Precision / Recall** | **{macro_prec*100:.1f}% / {macro_rec*100:.1f}%** | High-precision bounded failure classification |")
-    md.append(f"| **Macro F1-Score** | **{macro_f1:.2f} ({macro_f1*100:.1f}%)** | Harmonic mean across rule and AI categories |")
-    md.append(f"| **Deterministic Rule Coverage** | **{metrics.get('classified_by_rule', 0)} / {metrics.get('total_failures', 0)} ({metrics.get('classified_by_rule', 0)/max(1, metrics.get('total_failures', 1))*100:.1f}%)** | Fast (<5ms), explainable, zero-token cost |")
+    md.append(f"| **Rule-path accuracy** | **{ra}/{rt} ({accuracy:.1f}%)** | Scored against labels written by the author |")
+    md.append(f"| **Deterministic Rule Coverage** | **{metrics.get('classified_by_rule', 0)} / {metrics.get('total_failures', 0)} ({metrics.get('classified_by_rule', 0)/max(1, metrics.get('total_failures', 1))*100:.1f}%)** | Zero token cost; classifier alone is microseconds, end-to-end webhook handling is slower (see §3) |")
     md.append(f"| **AI / LLM Fallback Coverage** | **{metrics.get('classified_by_claude', 0)} / {metrics.get('total_failures', 0)} ({metrics.get('classified_by_claude', 0)/max(1, metrics.get('total_failures', 1))*100:.1f}%)** | Reserved exclusively for genuinely ambiguous bank declines |")
-    md.append(f"| **Average Time to Recovery** | **{metrics.get('avg_time_to_recovery', 7.3)}s** | Automated pipeline turnaround across recovered accounts |")
-    md.append(f"| **Unnecessary Retries Avoided** | **{metrics.get('retries_avoided', 0)}** | Intercepted doomed retries for expired cards & revoked mandates |")
     md.append(f"| **Total Revenue at Risk** | **₹{metrics.get('total_amount_at_risk', 0):,.2f}** | Total sum of all failed subscription charges |")
     md.append(f"| **Revenue Recovered** | **₹{metrics.get('recovered_amount', 0):,.2f}** | Simulated recovery outcomes from approved next-actions |")
-    md.append(f"| **Recovery Rate** | **{round((metrics.get('recovery_rate') or 0)*100)}%** | Proportion of failed payments successfully resolved |")
-    md.append(f"| **Manual Review Queue / Abstention** | **{metrics.get('manual_review_count', 0)} ({metrics.get('manual_review_count', 0)/max(1, len(results))*100:.1f}%)** | Explicit abstention path for edge cases (never forced guesses) |")
-    md.append(f"| **Policy Violations** | **0** | Deterministic safety boundary strictly enforced |\n")
+    md.append(f"| **Recovery Rate** | **{round((metrics.get('recovery_rate') or 0)*100)}%** | Share of the benchmark cases whose simulated outcome was 'recovered' |")
 
     md.append("## 3. Latency & Architecture Split\n")
-    md.append(f"- **Deterministic Rule Engine:** Average latency **{avg_rule_lat*1000:.1f} ms** per failure.")
+    md.append(f"- **Deterministic Rule Engine:** Average end-to-end latency **{avg_rule_lat*1000:.1f} ms** per failure (HTTP + DB writes + audit trail; the classification step on its own takes microseconds, see `tests/test_classifier.py`).")
     md.append(f"- **AI Reasoning Engine (LLM):** Average latency **{avg_llm_lat:.2f} s** per ambiguous failure.")
-    md.append("- **Architecture Takeaway:** Over 75% of incoming failures are resolved instantaneously by deterministic rules. The LLM is invoked only when bank decline codes are genuinely ambiguous, providing cost efficiency, predictability, and explainability.\n")
+    md.append("- **Architecture Takeaway:** 75% of the benchmark cases (12/16) are resolved by deterministic rules without an LLM call. The LLM is invoked only when bank decline codes are genuinely ambiguous, providing cost efficiency, predictability, and explainability.\n")
 
     md.append("## 4. Precision, Recall & F1-Score Breakdown by Category\n")
     md.append("| Failure Category | Engine | Support | Precision | Recall | F1-Score |")
     md.append("|---|---|:---:|:---:|:---:|:---:|")
     for cm in cat_metrics:
         md.append(f"| **{cm['name']}** | {cm['engine']} | {cm['support']} | {cm['precision']*100:.1f}% | {cm['recall']*100:.1f}% | {cm['f1']:.2f} |")
-    md.append(f"| **Macro Average** | **Hybrid Pipeline** | **{len(results)}** | **{macro_prec*100:.1f}%** | **{macro_rec*100:.1f}%** | **{macro_f1:.2f}** |\n")
+    md.append(f"| **Macro Average (4 rule categories)** | **Rule engine** | **{sum(c['support'] for c in cat_metrics if c['key'] != 'ambiguous_bank_decline')}** | **{macro_prec*100:.1f}%** | **{macro_rec*100:.1f}%** | **{macro_f1:.2f}** |\n")
 
     md.append("## 5. Labeled Benchmark Cases & Verification Matrix\n")
     md.append("| Case ID | Scenario Name | Amount | Engine | Predicted Category | Recommended Action | Outcome |")

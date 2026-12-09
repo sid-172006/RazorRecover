@@ -54,7 +54,7 @@ export function DecisionTimeline({
                   : "bg-purple-50 text-purple-700 border-purple-300 font-semibold"
               }`}
             >
-              <span>{failure.decided_by === "rule" ? "⚡ Rule Engine" : "🤖 Google Gemini AI"}</span>
+              <span>{failure.decided_by === "rule" ? "⚡ Rule Engine" : failure.decided_by === "demo_fallback" ? "🧪 Demo fallback (canned, not AI)" : "🤖 Google Gemini AI"}</span>
               {failure.confidence !== null && (
                 <span className="opacity-80">({Math.round(failure.confidence * 100)}%)</span>
               )}
@@ -67,7 +67,7 @@ export function DecisionTimeline({
         {failure.decision_reason && (
           <div className="mt-3 p-3 rounded-lg border border-purple-200/80 bg-purple-50/40 text-[13px]">
             <div className="font-semibold text-purple-900 flex items-center gap-1.5 mb-1">
-              <span>{failure.decided_by === "rule" ? "⚡ Rule Decision Logic" : "🤖 Google Gemini Agent Reasoning"}</span>
+              <span>{failure.decided_by === "rule" ? "⚡ Rule Decision Logic" : failure.decided_by === "demo_fallback" ? "🧪 Demo Fallback (canned response)" : "🤖 Google Gemini Agent Reasoning"}</span>
             </div>
             <p className="text-purple-950 leading-relaxed">&ldquo;{failure.decision_reason}&rdquo;</p>
           </div>
