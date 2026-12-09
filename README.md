@@ -298,11 +298,13 @@ python -m pytest -q tests          # 34 unit tests, no network, no API key neede
 
 **Limitations.** The benchmark is 16 author-labeled scenarios, so it is a regression check rather than an independent evaluation. Ambiguous cases are scored for routing only (no fine-grained labels). Recovery outcomes are simulated from fixed per-action success probabilities (`app/executor.py`), not from real payments, because Razorpay webhooks need a KYC-verified account.
 
-<!-- Add your demo and video links here, e.g.:
+---
+
 ## 🎬 Demo
-- Live demo: <URL>
-- Walkthrough video: <URL>
--->
+
+- Walkthrough video: [Watch on Loom](https://www.loom.com/share/888dce7467a1473998b7e0a55c72afa2)
+
+---
 
 ---
 
